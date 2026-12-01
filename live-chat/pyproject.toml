@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "websocket-service"
+version = "0.1.0"
+description = "Live chat WebSocket Lambda and the scheduled AI review of storefront chats"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3==1.43.87",
+    "pydantic==2.13.5",
+    "pydantic-settings==2.5.2",
+    # Verifies an agent's WebSocket connection (live_handler.py) as the
+    # portal's own session JWT (web/lib/auth.ts's signSessionCookie).
+    "pyjwt==2.13.0",
+]
+
+# An extra, not [dependency-groups]: CI runs `uv sync --locked --extra dev`.
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.3",
+    "ty==0.0.75",
+    "boto3-stubs[bedrock-runtime,dynamodb,secretsmanager,apigatewaymanagementapi]==1.43.87",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ty.environment]
+root = ["./src"]
+
+[tool.ty.rules]
+invalid-argument-type = "error"

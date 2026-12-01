@@ -1,0 +1,14 @@
+# Shared lint config for the three Python projects. Each owns its own
+# dependencies and lockfile; this file is not a uv project.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = [
+    "phone-agent/src", "phone-agent/tests", "phone-agent/tools",
+    "chat-agent",
+    "live-chat/src", "live-chat/tests",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

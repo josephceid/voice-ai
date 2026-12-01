@@ -1,0 +1,144 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-ai-service"
+version = "0.1.0"
+description = "Voice AI phone agent runtime: VAD -> STT -> LLM -> TTS pipeline behind a Twilio Media Streams WebSocket ingress"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.115.0",
+    "uvicorn[standard]==0.30.6",
+    # Bumped from 2.9.2 (the long-standing pin) solely to unblock
+    # google-genai==2.22.0 below, which requires pydantic>=2.11 - `uv add`
+    # resolved this version pair cleanly, and the full test suite (`uv run
+    # pytest`) and `uv run ty check src` were both re-run and passed
+    # unchanged against it before committing to the bump, given this
+    # project's own boto3 pin has broken production once already from an
+    # unverified version assumption (see that dependency's own comment).
+    "pydantic==2.13.5",
+    "pydantic-settings==2.5.2",
+    # 1.35.24 (the previous pin) predates Bedrock Converse API prompt
+    # caching support entirely - its botocore service model doesn't
+    # recognize `cachePoint` in `system`/`tools`/`messages` at all, so
+    # llm.py's cache checkpoint (see its comment) fails on every real call
+    # with botocore.exceptions.ParamValidationError, not a Bedrock-side
+    # error - confirmed live, and the unit tests never caught it because
+    # they mock the boto3 client at the method level, bypassing real
+    # botocore request serialization/validation entirely. Bumped straight
+    # to latest rather than hunting for the exact minimum, given this
+    # already needed a real version bump and boto3-stubs (below) has to
+    # move with it anyway.
+    "boto3==1.43.87",
+    # Nova Sonic's bidirectional stream is NOT reachable through boto3.
+    # botocore lists InvokeModelWithBidirectionalStream in its service
+    # model but exposes no client method for it (confirmed by
+    # introspection, not assumed), so this separate SDK is required.
+    # It is pre-1.0 and its API has already moved (config must be built
+    # via `await AsyncBedrockRuntimeConfig.resolve(...)`, SigV4AuthScheme
+    # needs an explicit service=) - pin exactly and bump deliberately.
+    "aws-sdk-bedrock-runtime==0.11.0",
+    # Not an optional accelerator: duplex event streaming is refused
+    # outright by the SDK's default aiohttp transport
+    # (UnsupportedTransportError), so the CRT transport - and its
+    # compiled `awscrt` extension - is mandatory. The container image is
+    # linux/amd64 (see Dockerfile), which has prebuilt wheels; do not
+    # assume an arm64 build works without checking, this project has
+    # already been burned once by an x86-only image.
+    "smithy-http[awscrt]==0.5.0",
+    # REQUIRED IN PRODUCTION, and easy to miss: without it this SDK cannot
+    # read the ECS task role's credentials at all. Everything works locally
+    # (env vars / shared config are resolved by built-in providers), then
+    # every call in the deployed task fails with "EcsContainer credential
+    # source was detected but no provider claims it; install
+    # 'aws-credentials-http'". Unlike boto3, this SDK does not ship the
+    # container/HTTP-endpoint credential provider in its core package.
+    # Caught by running a real bidirectional stream from inside the
+    # deployed task via `aws ecs execute-command`, which is the only place
+    # the failure appears - no local test, unit or integration, can
+    # reproduce it.
+    "aws-credentials-http==0.3.0",
+    "twilio==9.11.0",
+    # Starlette's form parsing (used by /recording-status, a plain
+    # application/x-www-form-urlencoded Twilio webhook) hard-requires this
+    # even for non-multipart form bodies - it asserts on its presence
+    # before checking content type at all.
+    "python-multipart==0.0.32",
+    # webrtcvad (unmaintained since 2017) imports the legacy `pkg_resources`
+    # API at import time, and setuptools removed pkg_resources for good in
+    # late 2025. Modern installers (uv included) don't put setuptools in the
+    # environment unless asked, so this must be declared as a real runtime
+    # dependency, pinned to a version that still ships pkg_resources.
+    # Revisit if/when webrtcvad is replaced with a maintained alternative.
+    "setuptools<81",
+    # Backs pipeline/gemini_live.py - the Gemini Live speech-to-speech
+    # provider, deployed as a genuinely separate ECS service (see
+    # infra/infra/gemini_compute_stack.py) behind a second Twilio number,
+    # while Nova Sonic stays exactly as deployed. Nova's own SDK
+    # (aws-sdk-bedrock-runtime above) has no equivalent WebSocket/BidiGenerate
+    # Content support, so this is a wholly separate client library, not an
+    # alternative transport on the same one. Pinned exactly, same
+    # "pin and bump deliberately" reasoning as aws-sdk-bedrock-runtime -
+    # its actual `types` module (Blob, LiveConnectConfig,
+    # FunctionDeclaration, etc.) was introspected directly at this exact
+    # version before pipeline/gemini_live.py was written against it, not
+    # assumed from documentation prose (which gave contradictory answers
+    # on more than one point during that investigation - see that
+    # module's own docstring).
+    "google-genai==2.22.0",
+    # Real incident, not preemptive: a first live call's audio came through
+    # noticeably duller/muffled than Nova's - the one real difference is
+    # that Gemini's output is fixed at 24kHz (confirmed via direct
+    # introspection of LiveConnectConfig/SpeechConfig - no field exposes a
+    # different output rate) and must be downsampled to Twilio's fixed
+    # 8kHz, whereas Nova is natively 8kHz in and out and needs no
+    # resampling anywhere. stdlib audioop.ratecv (used for the mu-law
+    # conversion everywhere else in this project) does simple linear
+    # interpolation with no real anti-aliasing filter, which is a poor fit
+    # for a 3:1 decimation - soxr is the same high-quality polyphase
+    # resampler used by ffmpeg/sox, a small compiled dependency (pulls in
+    # numpy, ~5MB) rather than the actual fix being unavailable at all
+    # (the Live API genuinely has no lower-output-rate option to request
+    # instead). Pinned exactly, same reasoning as every other dependency
+    # in this file.
+    "soxr==1.1.0",
+    # Verifies an agent's WebSocket connection (chat/live_handler.py) as
+    # the portal's own session JWT (web/lib/auth.ts's signSessionCookie) -
+    # plain HS256, no reason to expect interop trouble with jose's
+    # signature, but pinned exactly like everything else here rather than
+    # assumed compatible without a real check (see chat/live_handler.py's
+    # test coverage for that check).
+    "pyjwt==2.13.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.3",
+    "pytest-asyncio==0.24.0",
+    "ruff==0.6.8",
+    # ty is Astral's type checker. It is still 0.0.x with no stable API, so
+    # pin exactly and expect to bump it deliberately - diagnostics can
+    # change between any two releases.
+    "ty==0.0.75",
+    "boto3-stubs[bedrock-runtime,dynamodb,polly,transcribe]==1.43.87",
+    # For FastAPI's TestClient, used to test the /recording-status
+    # endpoint end-to-end - not a runtime/container dependency.
+    "httpx==0.28.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ty.environment]
+# Point ty at the src layout so first-party imports resolve.
+root = ["./src"]
+
+[tool.ty.rules]
+# Surfaced a real bug on first run (an unvalidated Polly VoiceId string),
+# so keep it at error rather than relaxing it.
+invalid-argument-type = "error"
